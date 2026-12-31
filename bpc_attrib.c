@@ -524,9 +524,9 @@ bpc_digest *bpc_attrib_dirDigestGet(bpc_attrib_dir *dir)
     return &dir->digest;
 }
 
-static int read_more_data(bpc_fileZIO_fd *fd, uchar *buf, size_t bufSize, size_t *nRead, uchar **bufPP, char *attribPath)
+static int read_more_data(bpc_fileZIO_fd *fd, uchar *buf, size_t bufSize, ssize_t *nRead, uchar **bufPP, char *attribPath)
 {
-    int thisRead;
+    ssize_t thisRead;
     /*
      * move the remaining part of the buffer down, and read more data
      */
@@ -693,7 +693,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
 {
     char attribPath[BPC_MAXPATHLEN];
     bpc_fileZIO_fd fd;
-    size_t nRead;
+    ssize_t nRead = 0;
     uint32 magic = 0;
     uchar buf[8 * 65536], *bufP;
     STRUCT_STAT st;
@@ -889,7 +889,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
             uchar *bufPsave = bufP;
             int xattrFixup = 0;
 
-            if ( nRead == sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
+            if ( nRead == (ssize_t)sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
                     && read_more_data(&fd, buf, sizeof(buf), &nRead, &bufP, attribPath) ) {
                 bpc_fileZIO_close(&fd);
                 return -1;
@@ -951,7 +951,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
             int64 sizeDiv4GB;
             uint type;
 
-            if ( nRead == sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
+            if ( nRead == (ssize_t)sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
                     && read_more_data(&fd, buf, sizeof(buf), &nRead, &bufP, attribPath) ) {
                 bpc_fileZIO_close(&fd);
                 return -1;
@@ -991,6 +991,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
         }
     } else {
         bpc_logErrf("Unexpected magic number 0x%x read from %s\n", magic, attribPath);
+        bpc_fileZIO_close(&fd);
         return -1;
     }
     /* TODO: make sure we are at EOF? */
