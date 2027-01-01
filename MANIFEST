@@ -23,6 +23,7 @@ config.sub
 configure
 install-sh
 t/BackupPC_XS.t
+t/errors.t
 lib/BackupPC/XS.pm
 md5/Makefile.PL
 md5/md5.c
