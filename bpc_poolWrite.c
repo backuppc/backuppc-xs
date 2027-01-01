@@ -700,24 +700,25 @@ void bpc_poolWrite_repeatPoolWrite(bpc_poolWrite_info *info, char *fileNameTmp)
     bpc_poolWrite_write(info, NULL, 0);
 }
 
-int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fileName)
+static int bpc_poolWrite_copyFile(char *toPath, char *fromPath)
 {
-    int fdRead, fdWrite;
-    int nRead, nWrite;
+    int fdRead, fdWrite, nRead, nWrite, ret = -1;
 
-    if ( (fdWrite = open(poolPath, O_WRONLY | O_CREAT | O_EXCL, 0666)) < 0 ) {
-        info->errorCnt++;
-        bpc_logErrf("bpc_poolWrite_copyToPool: can't open/create %s for writing", poolPath);
+    if ( (fdRead = open(fromPath, O_RDONLY)) < 0 ) {
+        bpc_logErrf("bpc_poolWrite_copyToPool: can't open %s for reading (errno = %d)\n", fromPath, errno);
         return -1;
     }
-    if ( (fdRead = open(fileName, O_RDONLY)) < 0 ) {
-        info->errorCnt++;
-        bpc_logErrf("bpc_poolWrite_copyToPool: can't open %s for reading", fileName);
+    if ( (fdWrite = open(toPath, O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0 ) {
+        bpc_logErrf("bpc_poolWrite_copyToPool: can't open/create %s for writing (errno = %d)\n", toPath, errno);
+        close(fdRead);
         return -1;
     }
 
-    while ( (nRead = read(fdRead, info->buffer, sizeof(info->buffer))) > 0 ) {
-        uchar *p = info->buffer;
+    /*
+     * info->buffer can't be used here; it is NULL after bpc_poolWrite_repeatPoolWrite()
+     */
+    while ( (nRead = read(fdRead, TempBuf, sizeof(TempBuf))) > 0 || (nRead < 0 && errno == EINTR) ) {
+        uchar *p = TempBuf;
         int thisWrite;
 
         nWrite  = 0;
@@ -726,20 +727,63 @@ int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fil
                 thisWrite = write(fdWrite, p, nRead - nWrite);
             } while ( thisWrite < 0 && errno == EINTR );
             if ( thisWrite < 0 ) {
-                info->errorCnt++;
-                bpc_logErrf("bpc_poolWrite_copyToPool: write to %s failed (errno = %d)", poolPath, errno);
+                bpc_logErrf("bpc_poolWrite_copyToPool: write to %s failed (errno = %d)\n", toPath, errno);
                 close(fdWrite);
                 close(fdRead);
-                unlink(poolPath);
                 return -1;
             }
             p      += thisWrite;
             nWrite += thisWrite;
         }
     }
-    close(fdWrite);
     close(fdRead);
-    return 0;
+    if ( close(fdWrite) < 0 || nRead < 0 ) {
+        bpc_logErrf("bpc_poolWrite_copyToPool: copy from %s to %s failed (errno = %d)\n", fromPath, toPath, errno);
+    } else {
+        ret = 0;
+    }
+    return ret;
+}
+
+/*
+ * Add a file to the pool if it can't be linked.  Our own temporary file is just renamed.  If this isn't possible,
+ * since the pool is split across several file systems, the file is copied.  Everybody can use the pool file as soon
+ * as it exists, so the copy gets its name at the end.
+ *
+ * Returns 0 on success, 1 if somebody else has just added this pool file, and -1 after an error.
+ */
+int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fileName)
+{
+    char tmpPath[BPC_MAXPATHLEN + 32];
+    STRUCT_STAT st;
+    int i, ret = -1;
+
+    if ( !stat(poolPath, &st) ) {
+        ret = 1;
+    } else if ( !strcmp(fileName, info->tmpFileName) && !rename(fileName, poolPath) ) {
+        ret = 0;
+    } else {
+        if ( BPC_LogLevel >= 6 ) bpc_logMsgf("bpc_poolWrite_copyToPool: copy %s -> %s \n", fileName, poolPath);
+        snprintf(tmpPath, sizeof(tmpPath), "%s.%d", poolPath, getpid());
+        /*
+         * BackupPC_refCountUpdate removes files with unknown names from the pool, also if somebody is still writing
+         * them.  Then try it again.
+         */
+        for ( i = 0 ; i < 3 && ret < 0 ; i++ ) {
+            if ( bpc_poolWrite_copyFile(tmpPath, fileName) ) break;
+            if ( !rename(tmpPath, poolPath) ) {
+                ret = 0;
+            } else if ( errno != ENOENT || i == 2 ) {
+                bpc_logErrf("bpc_poolWrite_copyToPool: rename %s -> %s failed (errno = %d)\n", tmpPath, poolPath, errno);
+                break;
+            }
+        }
+        if ( ret < 0 ) {
+            unlink(tmpPath);
+            info->errorCnt++;
+        }
+    }
+    return ret;
 }
 
 void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3PoolFile)
@@ -870,8 +914,17 @@ void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3Poo
              * file systems, or the fileName didn't get written.
              * Just copy the file instead (assuming fileName got written).
              */
-            bpc_poolWrite_copyToPool(info, poolPath, fileName);
-            return;
+            int ret = bpc_poolWrite_copyToPool(info, poolPath, fileName);
+
+            if ( ret <= 0 ) {
+                if ( !strcmp(fileName, info->tmpFileName) ) unlink(fileName);
+                if ( !ret ) {
+                    chmod(poolPath, 0444);
+                    info->retValue     = v3PoolFile ? 2 : 0;
+                    info->poolFileSize = !stat(poolPath, &st) ? st.st_size : 0;
+                }
+                return;
+            }
         }
     }
 
