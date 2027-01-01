@@ -1199,7 +1199,11 @@ static int bpc_attrib_dirWriteOld(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir
         bpc_fileZIO_close(&fd);
         return -1;
     }
-    bpc_fileZIO_close(&fd);
+    if ( bpc_fileZIO_close(&fd) ) {
+        bpc_logErrf("bpc_attrib_dirWrite: can't write to %s (errno = %d)\n", attribPathTemp, errno);
+        unlink(attribPathTemp);
+        return -1;
+    }
     if ( rename(attribPathTemp, attribPath) ) {
         bpc_logErrf("bpc_attrib_dirWrite: rename from %s to %s failed\n", attribPathTemp, attribPath);
         return -1;
@@ -1324,7 +1328,6 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
         }
         strcpy(attribPathTemp, attribPath);
         if ( oldDigest->len > 0 ) {
-            bpc_poolRefDeltaUpdate(deltaInfo, dir->compress, oldDigest, -1);
             bpc_digest_digest2str(oldDigest, attribPathTemp + attribPathLen);
         } else {
             strcpy(attribPathTemp + attribPathLen, "0");
@@ -1334,6 +1337,7 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
         } else {
             DIR *dirOs;
             struct dirent *dp;
+            int removeErr = 0;
             char deletePath[BPC_MAXPATHLEN];
 
             /*
@@ -1352,11 +1356,19 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
             while ( (dp = readdir(dirOs)) ) {
                 if ( strncmp(dp->d_name, baseAttribFileName, baseAttribFileNameLen) || !strcmp(dp->d_name, p) ) continue;
                 snprintf(deletePath, sizeof(deletePath), "%s/%s", attribPath, dp->d_name);
-                unlink(deletePath);
+                if ( unlink(deletePath) && errno != ENOENT ) {
+                    bpc_logErrf("bpc_attrib_dirWrite: can't remove old attrib file %s (errno = %d)\n", deletePath, errno);
+                    removeErr++;
+                    continue;
+                }
                 if ( BPC_LogLevel >= 5 ) bpc_logMsgf("bpc_attrib_dirWrite: removed other old attrib file %s\n", deletePath);
             }
             closedir(dirOs);
+            if ( removeErr ) {
+                return -1;
+            }
         }
+        if ( oldDigest->len > 0 ) bpc_poolRefDeltaUpdate(deltaInfo, dir->compress, oldDigest, -1);
     }
 
     /*

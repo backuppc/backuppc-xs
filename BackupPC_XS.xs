@@ -1013,15 +1013,17 @@ getAll(ac, path, dontReadInode = 0)
     OUTPUT:
         RETVAL
 
-void
+int
 flush(ac, all = 1, path = NULL)
         BackupPC::XS::AttribCache ac;
         int all
         char *path;
     CODE:
     {
-        bpc_attribCache_flush(ac, all, path);
+        RETVAL = bpc_attribCache_flush(ac, all, path);
     }
+    OUTPUT:
+        RETVAL
 
 SV*
 getFullMangledPath(ac, dirName)

@@ -198,7 +198,7 @@ Maintain a cache of directories, with full share/path semantics.
 
     $ac->getAll($path, $dontReadInode);
 
-    $ac->flush($all, $path);
+    $errorCnt = $ac->flush($all, $path);
     $ac->getFullMangledPath($path);
 
 =head2 BackupPC::XS::DirOps
