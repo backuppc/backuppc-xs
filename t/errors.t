@@ -115,4 +115,19 @@ subtest(
     }
 );
 
+subtest(
+    "directories whose names are too long" => sub {
+        my $ac = BackupPC::XS::AttribCache::new("h1", 5, "share", 3);
+        my %file = (type => 0, mode => 0644, uid => 1, gid => 1, size => 0, mtime => 1, inode => 1, nlinks => 0, digest => "");
+        $ac->set("dir/file", {%file});
+        $ac->set("x" x 255 . "/file", {%file});
+        $ac->set(join("/", ("y" x 100) x 45) . "/file", {%file});
+        my $ret = $ac->flush(1);
+        ok(!$ret, "no error");
+        is(scalar(() = glob("$Dir/pc/h1/5/fshare/fdir/attrib*")), 1, "the other files are stored");
+        my $messages = join("", @{BackupPC::XS::Lib::logMsgGet() || []});
+        is(scalar(() = $messages =~ /is too long/g), 2, "messages");
+    }
+);
+
 done_testing();
